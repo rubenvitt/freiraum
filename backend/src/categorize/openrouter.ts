@@ -12,8 +12,10 @@
  * IDs verlassen den Server nicht: Das Modell sieht kurze Kennungen für Buchungen (`b1`, `b2`, …)
  * und Optionen (`o1`, `o2`, …).
  */
+import { context, propagation, type Span, SpanKind } from '@opentelemetry/api'
 import { z } from 'zod'
 import type { LlmConfig } from '../config.js'
+import { withSpan } from '../telemetry/tracing.js'
 import type { LlmCategorizer, LlmOption, LlmRequest, LlmSuggestion, LlmTransaction } from './llm.js'
 
 type Fetch = typeof globalThis.fetch
@@ -164,15 +166,45 @@ export class OpenRouterCategorizer implements LlmCategorizer {
         : {}),
     }
 
+    // Client-Span je Anfrage: Modell, Ziel-Host, Status und Anzahlen; nie Prompt oder Antwort.
+    const url = new URL(`${this.config.baseUrl}/chat/completions`)
+    return withSpan(
+      `chat ${this.config.model}`,
+      {
+        kind: SpanKind.CLIENT,
+        attributes: {
+          'gen_ai.operation.name': 'chat',
+          'gen_ai.request.model': this.config.model,
+          'http.request.method': 'POST',
+          'server.address': url.hostname,
+          'freiraum.llm.batch_size': n,
+        },
+      },
+      (span) => this.request(url, body, request, transactionIds, optionIds, span),
+    )
+  }
+
+  private async request(
+    url: URL,
+    body: unknown,
+    request: LlmRequest,
+    transactionIds: string[],
+    optionIds: string[],
+    span: Span,
+  ): Promise<(LlmSuggestion | null)[]> {
+    const none = () => Array.from({ length: request.transactions.length }, () => null)
+    const headers: Record<string, string> = {
+      'content-type': 'application/json',
+      authorization: `Bearer ${this.config.apiKey}`,
+      ...(this.isOpenRouter ? { 'x-title': 'Freiraum' } : {}),
+    }
+    // W3C-Kontext weiterreichen (traceparent); ohne Tracing fügt das nichts hinzu.
+    propagation.inject(context.active(), headers)
     let res: Response
     try {
-      res = await this.fetch(`${this.config.baseUrl}/chat/completions`, {
+      res = await this.fetch(url.toString(), {
         method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          authorization: `Bearer ${this.config.apiKey}`,
-          ...(this.isOpenRouter ? { 'x-title': 'Freiraum' } : {}),
-        },
+        headers,
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(this.config.timeoutMs),
       })
@@ -182,6 +214,7 @@ export class OpenRouterCategorizer implements LlmCategorizer {
       }
       throw new Error(`LLM nicht erreichbar: ${err instanceof Error ? err.message : String(err)}`)
     }
+    span.setAttribute('http.response.status_code', res.status)
     if (!res.ok) {
       // Den Antworttext nicht loggen: Er könnte die Anfrage wiederholen.
       throw new Error(`LLM antwortet mit HTTP ${res.status}`)
@@ -218,6 +251,7 @@ export class OpenRouterCategorizer implements LlmCategorizer {
         reason,
       }
     }
+    span.setAttribute('freiraum.llm.answered', seen.size)
     return result
   }
 }

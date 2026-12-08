@@ -10,6 +10,8 @@ import { type Categorization, loadCategorizations } from '../categorize/service.
 import { cents } from '../db/cents.js'
 import type { Db } from '../db/client.js'
 import { ApiError } from '../errors.js'
+import { log } from '../telemetry/log.js'
+import { withSpan } from '../telemetry/tracing.js'
 import { type IsoDate, todayUtc } from './dates.js'
 import { type IncomingTransaction, importKeys, normalizeText } from './import-key.js'
 import { type Cadence, type DetectedSeries, detectRecurring } from './recurring.js'
@@ -298,12 +300,34 @@ export class LedgerService {
    * Buchungen idempotent übernehmen. Bereits bekannte Buchungen (gleicher Schlüssel, siehe
    * `importKeys`) werden übersprungen, nicht verändert. Danach werden die wiederkehrenden
    * Serien des Kontos neu berechnet.
+   *
+   * Jeder Importlauf ist ein eigener Span (`ledger.import`) mit Anzahlen, ohne Kontodaten.
    */
-  async importTransactions(
+  importTransactions(
     personId: string,
     accountId: string,
     transactions: IncomingTransaction[],
     asOf: IsoDate = todayUtc(),
+  ): Promise<ImportResult> {
+    return withSpan(
+      'ledger.import',
+      { attributes: { 'freiraum.import.received': transactions.length } },
+      async (span) => {
+        const result = await this.runImport(personId, accountId, transactions, asOf)
+        span.setAttributes({
+          'freiraum.import.imported': result.imported,
+          'freiraum.import.skipped': result.skipped,
+        })
+        return result
+      },
+    )
+  }
+
+  private async runImport(
+    personId: string,
+    accountId: string,
+    transactions: IncomingTransaction[],
+    asOf: IsoDate,
   ): Promise<ImportResult> {
     if (transactions.length > MAX_IMPORT_SIZE) {
       throw new ApiError(
@@ -333,10 +357,7 @@ export class LedgerService {
         await this.hooks.afterCommit(newIds, asOf)
       } catch (err) {
         // Der Import ist gespeichert; Vorschläge lassen sich später nachholen.
-        console.error(
-          'Nachlauf des Imports fehlgeschlagen',
-          err instanceof Error ? err.message : err,
-        )
+        log.error('Nachlauf des Imports fehlgeschlagen', err)
       }
     }
     return result

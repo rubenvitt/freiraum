@@ -44,6 +44,33 @@ pnpm dev
 | `LLM_BASE_URL` | nein | `https://openrouter.ai/api/v1` | andere OpenAI-kompatible Schnittstelle, etwa ein lokales Modell |
 | `LLM_TIMEOUT_MS` | nein | `60000` | Zeitlimit je Anfrage (eine Anfrage trägt bis zu 20 Buchungen) |
 | `LLM_ZDR` | nein | `true` | bei OpenRouter nur Anbieter ohne Datenspeicherung (Zero Data Retention) |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | nein | | OTLP-Empfänger (HTTP/protobuf), z. B. `http://otel-gateway:4318`; ohne ihn bleibt Tracing aus |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | nein | `<Endpoint>/v1/traces` | vollständige Traces-URL statt der abgeleiteten |
+| `OTEL_SERVICE_NAME` | nein | `freiraum` | Dienstname in den Traces |
+| `OTEL_SDK_DISABLED` | nein | `false` | `true` schaltet Tracing trotz Endpoint ab |
+| `LOG_FORMAT` | nein | `json` mit Tracing, sonst `text` | `json`: eine JSON-Zeile je Meldung mit `trace_id`/`span_id` |
+
+## Betrieb: Tracing und Logs
+
+OpenTelemetry, nur aktiv mit `OTEL_EXPORTER_OTLP_ENDPOINT` (sonst sendet das Backend nichts).
+Sampler ParentBased(AlwaysOn), Batch-Export, beim Herunterfahren wird geleert. Der Kontext kommt
+per W3C `traceparent` vom Reverse Proxy.
+
+| Span | Art | Inhalt |
+|---|---|---|
+| `GET /v1/…/:id` | Server | Methode, Route-Vorlage (`http.route`), Status; 5xx = Fehler |
+| `SELECT`, `INSERT`, … | Client | SQL-Text mit Platzhaltern (`$1`), Befehl, Zeilenzahl |
+| `transaction` | intern | umschließt die Abfragen eines `begin` |
+| `ledger.import` | intern | ein Importlauf: Anzahl empfangen, importiert, übersprungen |
+| `chat <Modell>` | Client | LLM-Anfrage: Modell, Host, Status, Anzahl Buchungen und Antworten |
+| `llm.suggestions`, `llm.retry_suggestions`, `auth.purge_expired` | intern, eigener Trace | Hintergrundläufe; `llm.suggestions` verweist per Link auf den auslösenden Import |
+
+Nie in Spans oder Logs: Beträge, Kontonamen, IBANs, Buchungstexte, Personennamen, Tokens,
+Query-Strings, Pfade mit IDs, Request- oder Response-Bodies, SQL-Parameter. Fehler gehen mit
+Typ und Meldung hinaus (`exception`-Ereignis), Postgres-Fehler ohne `detail`.
+
+Im JSON-Log steht in jeder Zeile innerhalb eines Spans `"trace_id":"<32 hex>"` und `span_id`;
+Grafana verlinkt darüber von Loki nach Tempo.
 
 ## Anmeldung (Ablauf)
 

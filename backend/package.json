@@ -20,6 +20,12 @@
   "dependencies": {
     "@hono/node-server": "^2.1.9",
     "@hono/zod-openapi": "^1.6.3",
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/context-async-hooks": "^3.1.2",
+    "@opentelemetry/core": "^3.1.2",
+    "@opentelemetry/exporter-trace-otlp-proto": "^0.302.0",
+    "@opentelemetry/resources": "^3.1.2",
+    "@opentelemetry/sdk-trace": "^3.1.2",
     "@simplewebauthn/server": "^14.1.0",
     "hono": "^4.13.19",
     "postgres": "^4.1.1",

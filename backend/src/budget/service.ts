@@ -16,6 +16,7 @@ import type { Db } from '../db/client.js'
 import { ApiError } from '../errors.js'
 import { type IsoDate, todayUtc } from '../ledger/dates.js'
 import type { ImportHooks } from '../ledger/service.js'
+import { log } from '../telemetry/log.js'
 import {
   type AssignmentSource,
   type BudgetData,
@@ -638,10 +639,7 @@ export class BudgetService {
       try {
         await this.hooks.afterCommit(entered, asOf)
       } catch (err) {
-        console.error(
-          'Vorschläge nach dem Budgetbeginn fehlgeschlagen',
-          err instanceof Error ? err.message : err,
-        )
+        log.error('Vorschläge nach dem Budgetbeginn fehlgeschlagen', err)
       }
     }
     return this.loadStart(this.db, householdId)
