@@ -34,6 +34,10 @@ services:
       LLM_BASE_URL: ${LLM_BASE_URL:-}
       LLM_TIMEOUT_MS: ${LLM_TIMEOUT_MS:-}
       LLM_ZDR: ${LLM_ZDR:-}
+      # Tracing (optional, backend/README.md „Betrieb: Tracing und Logs“); leer = aus.
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-freiraum}
+      LOG_FORMAT: ${LOG_FORMAT:-}
     ports:
       - "${FREIRAUM_BIND:-127.0.0.1}:${FREIRAUM_PORT:-3000}:3000"
 

@@ -13,6 +13,7 @@ import type { TransactionSql } from 'postgres'
 import type { Config } from '../config.js'
 import type { Db } from '../db/client.js'
 import { ApiError } from '../errors.js'
+import { log } from '../telemetry/log.js'
 import { hashToken, newToken } from './tokens.js'
 
 const CHALLENGE_TTL_MS = 5 * 60 * 1000
@@ -57,7 +58,7 @@ const invalidChallenge = () =>
  * fehlende Nutzerverifikation) landet im Server-Log, ohne Schlüssel, Tokens oder Signaturen.
  */
 const passkeyRejected = (step: 'Registrierung' | 'Anmeldung', reason: string) => {
-  console.error(`Passkey abgelehnt (${step}): ${reason}`)
+  log.warn(`Passkey abgelehnt (${step}): ${reason}`)
   return new ApiError(401, 'passkey_abgelehnt', 'Der Passkey konnte nicht bestätigt werden.')
 }
 

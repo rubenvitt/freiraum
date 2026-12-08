@@ -14,6 +14,7 @@
  * Einzahlung ins Gemeinsame, Erstattung), nach den Regeln und vor dem LLM. Solche Buchungen
  * gehen deshalb nie an ein Modell.
  */
+import { context, trace } from '@opentelemetry/api'
 import type { TransactionSql } from 'postgres'
 import { monthOf } from '../budget/months.js'
 import type { BudgetService } from '../budget/service.js'
@@ -21,6 +22,8 @@ import { cents } from '../db/cents.js'
 import type { Db } from '../db/client.js'
 import { ApiError } from '../errors.js'
 import { type IsoDate, todayUtc } from '../ledger/dates.js'
+import { log } from '../telemetry/log.js'
+import { backgroundRun } from '../telemetry/tracing.js'
 import type { LlmCategorizer, LlmOption, LlmSuggestion } from './llm.js'
 import {
   bestRule,
@@ -697,8 +700,15 @@ export class CategorizationService {
    */
   queueLlmSuggestions(transactionIds: string[], asOf: IsoDate = todayUtc()): void {
     if (!this.llm || transactionIds.length === 0) return
-    this.exclusive(() => this.runLlm(transactionIds, asOf)).catch((err) => {
-      console.error('LLM-Vorschläge fehlgeschlagen', err instanceof Error ? err.message : err)
+    // Eigener Trace je Lauf, verknüpft mit dem auslösenden Import.
+    const trigger = context.active()
+    this.exclusive(() =>
+      backgroundRun('llm.suggestions', () => this.runLlm(transactionIds, asOf), {
+        trigger,
+        attributes: { 'freiraum.transactions': transactionIds.length },
+      }),
+    ).catch((err) => {
+      log.error('LLM-Vorschläge fehlgeschlagen', err)
     })
   }
 
@@ -816,7 +826,7 @@ export class CategorizationService {
           })
           failuresInRow = 0
         } catch (err) {
-          console.error('LLM-Vorschlag fehlgeschlagen', err instanceof Error ? err.message : err)
+          log.error('LLM-Vorschlag fehlgeschlagen', err)
           failuresInRow++
           unanswered += batch.rows.length
           continue
@@ -834,7 +844,12 @@ export class CategorizationService {
       Array.from({ length: Math.min(LLM_CONCURRENCY, batches.length) }, () => worker()),
     )
     for (const batch of batches.slice(next)) unanswered += batch.rows.length
-    if (unanswered > 0) console.error(`LLM: ${unanswered} Buchungen später nachholen`)
+    trace.getActiveSpan()?.setAttributes({
+      'freiraum.llm.batches': batches.length,
+      'freiraum.llm.suggested': suggested,
+      'freiraum.llm.unanswered': unanswered,
+    })
+    if (unanswered > 0) log.warn(`LLM: ${unanswered} Buchungen später nachholen`)
     return suggested
   }
 

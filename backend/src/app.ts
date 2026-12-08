@@ -20,6 +20,8 @@ import { coupleRoutes } from './routes/couple.js'
 import { healthRoutes } from './routes/health.js'
 import { ledgerRoutes } from './routes/ledger.js'
 import { webRoutes } from './routes/web.js'
+import { traceRequests } from './telemetry/http.js'
+import { log } from './telemetry/log.js'
 
 export const API_VERSION = '0.1.0'
 
@@ -84,6 +86,7 @@ export function createApp(deps: { db: Db; config: Config; llm?: LlmCategorizer |
     },
   })
 
+  app.use(traceRequests())
   app.use(async (c, next) => {
     c.set('analytics', analytics)
     c.set('auth', auth)
@@ -101,7 +104,7 @@ export function createApp(deps: { db: Db; config: Config; llm?: LlmCategorizer |
     if (err instanceof SyntaxError) {
       return c.json(errorBody('ungueltige_anfrage', 'Der Inhalt ist kein gültiges JSON.'), 400)
     }
-    console.error(err)
+    log.error('Unerwarteter Fehler', err, undefined, { stack: true })
     return c.json(errorBody('serverfehler', 'Interner Fehler.'), 500)
   })
 
